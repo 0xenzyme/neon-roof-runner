@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Neon Roof Runner</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=ZCOOL+KuaiLe&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="game-frame" aria-label="跑酷游戏">
+        <canvas id="game" width="1280" height="720"></canvas>
+
+        <div class="hud" aria-live="polite">
+          <div class="brand">
+            <span class="mark"></span>
+            <div>
+              <p>NEON ROOF RUNNER</p>
+              <strong>霓虹屋顶跑酷</strong>
+            </div>
+          </div>
+          <div class="meters">
+            <div>
+              <span>关卡</span>
+              <strong id="level">1/5</strong>
+            </div>
+            <div>
+              <span>分数</span>
+              <strong id="score">0</strong>
+            </div>
+            <div>
+              <span>金币</span>
+              <strong id="coins">0</strong>
+            </div>
+            <div>
+              <span>速度</span>
+              <strong id="speed">1.0x</strong>
+            </div>
+            <div>
+              <span>道具</span>
+              <strong id="power">-</strong>
+            </div>
+            <div>
+              <span>枪</span>
+              <strong id="gun">READY</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button id="jumpBtn" type="button" aria-label="跳跃">↥</button>
+          <button id="slideBtn" type="button" aria-label="滑铲">↧</button>
+          <button id="shootBtn" type="button" aria-label="开枪">•</button>
+        </div>
+
+        <div id="overlay" class="overlay">
+          <div class="start-card">
+            <p class="eyebrow">RUN 01</p>
+            <h1>穿过夜色屋顶</h1>
+            <p class="copy">
+              连闯五座屋顶，最终关迎战大 Boss。键盘用 Space / ↑ 跳跃，↓ 滑铲，F / Enter 开枪；手机直接按右下角按钮。
+            </p>
+            <button id="startBtn" type="button">开始奔跑</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script src="./game.js"></script>
+  </body>
+</html>
