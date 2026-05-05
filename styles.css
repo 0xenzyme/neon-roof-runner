@@ -120,6 +120,7 @@ button {
 
 .meters {
   justify-content: flex-end;
+  flex-wrap: wrap;
 }
 
 .meters div {
@@ -281,7 +282,7 @@ h1 {
   }
 
   .meters div {
-    min-width: 48px;
+    min-width: 45px;
     padding: 7px 6px;
   }
 

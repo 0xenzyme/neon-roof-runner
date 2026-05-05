@@ -4,6 +4,7 @@ const ctx = canvas.getContext("2d");
 const levelEl = document.querySelector("#level");
 const scoreEl = document.querySelector("#score");
 const coinsEl = document.querySelector("#coins");
+const livesEl = document.querySelector("#lives");
 const speedEl = document.querySelector("#speed");
 const powerEl = document.querySelector("#power");
 const gunEl = document.querySelector("#gun");
@@ -19,6 +20,8 @@ const GROUND = 560;
 const BASE_SPEED = 330;
 const TOTAL_LEVELS = 5;
 const GUN_COOLDOWN = 10;
+const MAX_LIVES = 3;
+const BOSS_FLEE_DURATION = 1.25;
 const keys = new Set();
 
 let state;
@@ -58,6 +61,10 @@ function playSound(name) {
   if (name === "jump") playTone({ frequency: 360, slideTo: 760, duration: 0.14, type: "triangle", volume: 0.06 });
   if (name === "slide") playTone({ frequency: 180, slideTo: 90, duration: 0.16, type: "sawtooth", volume: 0.045 });
   if (name === "coin") playTone({ frequency: 880, slideTo: 1320, duration: 0.09, type: "sine", volume: 0.055 });
+  if (name === "heal") {
+    playTone({ frequency: 420, duration: 0.09, type: "triangle", volume: 0.052 });
+    setTimeout(() => playTone({ frequency: 840, duration: 0.12, type: "sine", volume: 0.052 }), 75);
+  }
   if (name === "power") {
     playTone({ frequency: 520, duration: 0.08, type: "triangle", volume: 0.05 });
     setTimeout(() => playTone({ frequency: 1040, duration: 0.1, type: "triangle", volume: 0.05 }), 70);
@@ -65,6 +72,10 @@ function playSound(name) {
   if (name === "shield") playTone({ frequency: 210, slideTo: 620, duration: 0.2, type: "square", volume: 0.05 });
   if (name === "hit") playTone({ frequency: 140, slideTo: 55, duration: 0.24, type: "sawtooth", volume: 0.07 });
   if (name === "boss") playTone({ frequency: 90, slideTo: 180, duration: 0.34, type: "sawtooth", volume: 0.075 });
+  if (name === "flee") {
+    playTone({ frequency: 720, slideTo: 260, duration: 0.14, type: "square", volume: 0.052 });
+    setTimeout(() => playTone({ frequency: 520, slideTo: 180, duration: 0.14, type: "square", volume: 0.044 }), 80);
+  }
   if (name === "attack") playTone({ frequency: 720, slideTo: 260, duration: 0.12, type: "square", volume: 0.052 });
   if (name === "gun") playTone({ frequency: 150, slideTo: 1100, duration: 0.1, type: "square", volume: 0.068 });
   if (name === "level") {
@@ -88,11 +99,14 @@ function resetGame() {
     distance: 0,
     score: 0,
     coins: 0,
+    maxLives: MAX_LIVES,
+    lives: MAX_LIVES,
     combo: 0,
     speed: BASE_SPEED,
     spawnTimer: 0,
     coinTimer: 0,
     powerTimer: 2.4,
+    fleeTimer: 0,
     bossAttackTimer: 1.2,
     attackPowerTimer: 0.9,
     shake: 0,
@@ -128,7 +142,7 @@ function levelConfig(level) {
   const final = level === TOTAL_LEVELS;
   return {
     finishDistance: 2600 + level * 520,
-    bossHp: final ? 320 : 115 + level * 45,
+    bossHp: final ? 680 : 200 + level * 70,
     bossW: final ? 190 : 120 + level * 8,
     bossH: final ? 210 : 145 + level * 9,
     bossX: final ? 930 : 980,
@@ -278,10 +292,10 @@ function spawnCoinLine() {
 }
 
 function spawnPowerup() {
-  const types = ["shield", "magnet", "slow"];
+  const types = state.lives < state.maxLives ? ["heal", "shield", "magnet", "slow"] : ["shield", "magnet", "slow", "heal"];
   const type = types[Math.floor(rand(0, types.length))];
   state.powerups.push({
-    x: W + 80,
+    x: state.phase === "boss" ? W - 90 : W + 80,
     y: rand(GROUND - 260, GROUND - 150),
     r: 17,
     type,
@@ -315,6 +329,49 @@ function spawnBossAttack() {
   });
 }
 
+function triggerBossFlee() {
+  state.phase = "flee";
+  state.levelTime = 0;
+  state.fleeTimer = BOSS_FLEE_DURATION;
+  state.spawnTimer = 99;
+  state.coinTimer = 99;
+  state.powerTimer = 99;
+  state.shake = 8;
+  state.message = "Boss 要来了";
+  playSound("flee");
+
+  if (!state.obstacles.some((obstacle) => obstacle.kind !== "barrier")) {
+    for (let i = 0; i < 4; i += 1) {
+      const kind = i % 2 === 0 ? "groundBeast" : "flyingBeast";
+      const width = kind === "groundBeast" ? 54 : 48;
+      const height = kind === "groundBeast" ? 50 : 42;
+      state.obstacles.push({
+        x: W - 110 - i * 95,
+        y: kind === "flyingBeast" ? GROUND - 170 - i * 8 : GROUND - height,
+        w: width,
+        h: height,
+        kind,
+        floatOffset: rand(0, Math.PI * 2),
+        passed: true,
+      });
+    }
+  }
+
+  for (const obstacle of state.obstacles) {
+    if (obstacle.kind === "barrier") {
+      obstacle.x = -140;
+      burst(obstacle.x + obstacle.w / 2, obstacle.y + obstacle.h / 2, "#ffbf3f", 6);
+      continue;
+    }
+    obstacle.fleeing = true;
+    obstacle.vx = rand(640, 980);
+    obstacle.vy = obstacle.kind === "flyingBeast" ? rand(-90, -35) : rand(-40, 25);
+    obstacle.panic = rand(0, Math.PI * 2);
+  }
+
+  burst(W - 140, GROUND - 120, "#ffbf3f", 24);
+}
+
 function enterBossFight() {
   state.phase = "boss";
   state.levelTime = 0;
@@ -326,6 +383,7 @@ function enterBossFight() {
   state.attackPowerups = [];
   state.bossAttackTimer = 1.1;
   state.attackPowerTimer = 0.45;
+  state.powerTimer = 2.4;
   state.shake = 10;
   playSound("boss");
   burst(W - 210, GROUND - 140, "#4cc9f0", 36);
@@ -370,10 +428,17 @@ function update(dt) {
   state.magnetTime = Math.max(0, state.magnetTime - dt);
   state.slowTime = Math.max(0, state.slowTime - dt);
   state.gunCooldown = Math.max(0, state.gunCooldown - dt);
+  runner.invincible = Math.max(0, runner.invincible - dt);
   const fieldSpeed = state.speed * (state.slowTime > 0 ? 0.68 : 1);
   const config = levelConfig(state.level);
 
-  if (state.phase === "run" && state.distance >= config.finishDistance) enterBossFight();
+  if (state.phase === "run" && state.distance >= config.finishDistance) triggerBossFlee();
+
+  if (state.phase === "flee") {
+    state.fleeTimer -= dt;
+    state.speed = Math.max(BASE_SPEED, state.speed - 48 * dt);
+    if (state.fleeTimer <= 0) enterBossFight();
+  }
 
   if (state.phase === "run" && state.spawnTimer <= 0) {
     spawnObstacle();
@@ -400,6 +465,11 @@ function update(dt) {
     state.attackPowerTimer = rand(config.powerMin, config.powerMax);
   }
 
+  if (state.phase === "boss" && state.powerTimer <= 0) {
+    spawnPowerup();
+    state.powerTimer = rand(5.4, 7.8);
+  }
+
   runner.vy += 2200 * dt;
   runner.y += runner.vy * dt;
 
@@ -422,28 +492,23 @@ function update(dt) {
   }
 
   for (const obstacle of state.obstacles) {
-    obstacle.x -= fieldSpeed * dt;
+    if (obstacle.fleeing) {
+      obstacle.x += obstacle.vx * dt;
+      obstacle.y += obstacle.vy * dt + Math.sin(state.time * 16 + obstacle.panic) * 34 * dt;
+    } else {
+      obstacle.x -= fieldSpeed * dt;
+    }
     if (obstacle.kind === "flyingBeast") {
       obstacle.y += Math.sin(state.time * 3.4 + obstacle.floatOffset) * 18 * dt;
     }
-    if (!obstacle.passed && obstacle.x + obstacle.w < runner.x) {
+    if (!obstacle.fleeing && !obstacle.passed && obstacle.x + obstacle.w < runner.x) {
       obstacle.passed = true;
       state.combo += 1;
       state.score += 28 + state.combo * 2;
     }
-    if (rectsOverlap(hitBox(runner), obstacle)) {
-      if (state.shieldTime > 0) {
+    if (!obstacle.fleeing && rectsOverlap(hitBox(runner), obstacle)) {
+      if (takeDamage()) {
         obstacle.x = -120;
-        state.shieldTime = 0;
-        state.shake = 7;
-        state.score += 90;
-        playSound("shield");
-        burst(runner.x + runner.w, runner.y + runner.h / 2, "#2fffc8", 24);
-      } else {
-        state.shake = 12;
-        playSound("hit");
-        burst(runner.x + runner.w, runner.y + runner.h / 2, "#4cc9f0", 22);
-        endGame();
       }
     }
   }
@@ -477,7 +542,7 @@ function update(dt) {
       applyPowerup(powerup.type);
       state.combo += 2;
       state.score += 140;
-      playSound("power");
+      if (powerup.type !== "heal") playSound("power");
       burst(powerup.x, powerup.y, powerColor(powerup.type), 18);
     }
   }
@@ -501,17 +566,8 @@ function update(dt) {
       attack.y += Math.sin(state.time * 5 + attack.floatOffset) * 28 * dt;
     }
     if (rectsOverlap(hitBox(runner), attack)) {
-      if (state.shieldTime > 0) {
+      if (takeDamage()) {
         attack.x = -120;
-        state.shieldTime = 0;
-        state.shake = 7;
-        playSound("shield");
-        burst(runner.x + runner.w, runner.y + runner.h / 2, "#2fffc8", 20);
-      } else {
-        state.shake = 12;
-        playSound("hit");
-        burst(runner.x + runner.w, runner.y + runner.h / 2, "#4cc9f0", 22);
-        endGame();
       }
     }
   }
@@ -546,7 +602,7 @@ function update(dt) {
     particle.life -= dt;
   }
 
-  state.obstacles = state.obstacles.filter((o) => o.x + o.w > -80);
+  state.obstacles = state.obstacles.filter((o) => o.x + o.w > -80 && o.x < W + 220);
   state.pickups = state.pickups.filter((p) => p.x > -80 && !p.taken);
   state.powerups = state.powerups.filter((p) => p.x > -80 && !p.taken);
   state.attacks = state.attacks.filter((a) => a.x + a.w > -80);
@@ -561,12 +617,17 @@ function syncHud() {
   levelEl.textContent = `${state.level}/${TOTAL_LEVELS}`;
   scoreEl.textContent = Math.floor(state.score).toString();
   coinsEl.textContent = state.coins.toString();
+  livesEl.textContent = `${state.lives}/${state.maxLives}`;
   speedEl.textContent = `${(state.speed / BASE_SPEED).toFixed(1)}x`;
   powerEl.textContent = activePowerText();
   gunEl.textContent = state.gunCooldown > 0 ? `${Math.ceil(state.gunCooldown)}s` : "READY";
 }
 
 function applyPowerup(type) {
+  if (type === "heal") {
+    state.lives = Math.min(state.maxLives, state.lives + 1);
+    playSound("heal");
+  }
   if (type === "shield") state.shieldTime = 9;
   if (type === "magnet") state.magnetTime = 8;
   if (type === "slow") state.slowTime = 6;
@@ -574,10 +635,39 @@ function applyPowerup(type) {
 
 function activePowerText() {
   if (state.phase === "boss") return `B ${Math.ceil(state.boss.hp)}`;
+  if (state.phase === "flee") return "逃!";
   if (state.shieldTime > 0) return `盾 ${Math.ceil(state.shieldTime)}`;
   if (state.magnetTime > 0) return `吸 ${Math.ceil(state.magnetTime)}`;
   if (state.slowTime > 0) return `慢 ${Math.ceil(state.slowTime)}`;
   return "-";
+}
+
+function takeDamage() {
+  const runner = state.runner;
+  if (runner.invincible > 0) return true;
+
+  if (state.shieldTime > 0) {
+    state.shieldTime = 0;
+    runner.invincible = 0.55;
+    state.shake = 7;
+    state.score += 90;
+    playSound("shield");
+    burst(runner.x + runner.w, runner.y + runner.h / 2, "#2fffc8", 24);
+    return true;
+  }
+
+  state.lives -= 1;
+  state.combo = 0;
+  runner.invincible = 1.35;
+  state.shake = 12;
+  playSound("hit");
+  burst(runner.x + runner.w, runner.y + runner.h / 2, "#4cc9f0", 22);
+
+  if (state.lives <= 0) {
+    endGame();
+  }
+
+  return true;
 }
 
 function fireBossShot(type) {
@@ -731,22 +821,91 @@ function drawFinishGate() {
   ctx.fillText("FINISH", gateX + 63, GROUND - 270);
 }
 
+function drawTinyBolt(x, y, scale = 1) {
+  ctx.beginPath();
+  ctx.moveTo(x + 5 * scale, y);
+  ctx.lineTo(x - 2 * scale, y + 12 * scale);
+  ctx.lineTo(x + 4 * scale, y + 12 * scale);
+  ctx.lineTo(x - 5 * scale, y + 28 * scale);
+  ctx.lineTo(x + 11 * scale, y + 9 * scale);
+  ctx.lineTo(x + 4 * scale, y + 9 * scale);
+  ctx.closePath();
+}
+
 function drawRunner() {
   const r = state.runner;
   const stride = Math.sin(state.time * 18) * 8;
+  const blink = r.invincible > 0 && Math.floor(state.time * 18) % 2 === 0;
 
   ctx.save();
   ctx.translate(r.x, r.y);
+  if (blink) ctx.globalAlpha = 0.48;
 
   ctx.fillStyle = "rgba(47,255,200,0.24)";
-  ctx.fillRect(-16, r.h + 8, 86, 8);
+  ctx.beginPath();
+  ctx.ellipse(30, r.h + 11, 48, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
 
-  ctx.fillStyle = "#f6f7eb";
-  roundedRect(10, 8, 34, 34, 5);
+  ctx.fillStyle = "#11181b";
+  roundedRect(17, 36, 25, r.h - 34, 8);
   ctx.fill();
 
   ctx.fillStyle = "#ff4f6d";
-  roundedRect(14, 39, 32, r.h - 36, 6);
+  roundedRect(11, 40, 37, 31, 7);
+  ctx.fill();
+
+  ctx.fillStyle = "#2fffc8";
+  roundedRect(14, 44, 30, 8, 3);
+  ctx.fill();
+
+  ctx.fillStyle = "#f6f7eb";
+  roundedRect(13, 8, 32, 31, 8);
+  ctx.fill();
+
+  ctx.fillStyle = "#071013";
+  roundedRect(12, 5, 36, 15, 7);
+  ctx.fill();
+  ctx.fillRect(8, 15, 15, 10);
+  ctx.fillRect(31, 4, 20, 8);
+
+  ctx.fillStyle = "#ffbf3f";
+  roundedRect(19, 21, 24, 9, 4);
+  ctx.fill();
+  ctx.fillStyle = "#071013";
+  ctx.fillRect(31, 23, 9, 3);
+
+  ctx.strokeStyle = "#071013";
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(27, 33);
+  ctx.lineTo(36, 33);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#2fffc8";
+  ctx.lineWidth = 7;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(22, r.h - 26);
+  ctx.lineTo(11 + stride, r.h + 4);
+  ctx.moveTo(38, r.h - 24);
+  ctx.lineTo(56 - stride, r.h + 4);
+  ctx.moveTo(15, 54);
+  ctx.lineTo(1 - stride * 0.4, 70);
+  ctx.moveTo(42, 54);
+  ctx.lineTo(62 + stride * 0.45, 67);
+  ctx.stroke();
+
+  ctx.fillStyle = "#f6f7eb";
+  roundedRect(46, 56, 36, 8, 2);
+  ctx.fill();
+  ctx.fillStyle = "#071013";
+  ctx.fillRect(76, 58, 13, 4);
+  ctx.fillStyle = "#ffbf3f";
+  ctx.fillRect(62, 53, 8, 4);
+
+  ctx.fillStyle = "#4cc9f0";
+  drawTinyBolt(30, 46, 0.62);
   ctx.fill();
 
   if (state.shieldTime > 0) {
@@ -757,28 +916,13 @@ function drawRunner() {
     ctx.stroke();
   }
 
-  ctx.fillStyle = "#071013";
-  ctx.fillRect(34, 18, 12, 5);
-
-  ctx.strokeStyle = "#2fffc8";
-  ctx.lineWidth = 7;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(20, r.h - 20);
-  ctx.lineTo(10 + stride, r.h + 4);
-  ctx.moveTo(39, r.h - 18);
-  ctx.lineTo(52 - stride, r.h + 4);
-  ctx.moveTo(15, 53);
-  ctx.lineTo(2 - stride * 0.4, 70);
-  ctx.moveTo(42, 54);
-  ctx.lineTo(58 + stride * 0.45, 68);
-  ctx.stroke();
-
-  ctx.fillStyle = "#f6f7eb";
-  roundedRect(46, 56, 32, 8, 2);
-  ctx.fill();
-  ctx.fillStyle = "#071013";
-  ctx.fillRect(70, 58, 12, 4);
+  if (r.invincible > 0 && state.shieldTime <= 0) {
+    ctx.strokeStyle = "rgba(246,247,235,0.38)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(30, r.h / 2 + 8, 37, r.h / 2 + 15, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 
   ctx.restore();
 }
@@ -1004,12 +1148,14 @@ function drawAttackPowerups() {
 }
 
 function powerColor(type) {
+  if (type === "heal") return "#ff4f6d";
   if (type === "shield") return "#2fffc8";
   if (type === "magnet") return "#ffbf3f";
   return "#4cc9f0";
 }
 
 function powerLabel(type) {
+  if (type === "heal") return "+";
   if (type === "shield") return "S";
   if (type === "magnet") return "M";
   return "T";
