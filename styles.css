@@ -113,9 +113,9 @@ button {
 
 .brand strong {
   margin-top: 2px;
-  font-family: "ZCOOL KuaiLe", Rajdhani, sans-serif;
+  font-family: Rajdhani, sans-serif;
   font-size: clamp(17px, 2vw, 24px);
-  font-weight: 400;
+  font-weight: 700;
 }
 
 .meters {
@@ -123,14 +123,15 @@ button {
   flex-wrap: wrap;
 }
 
-.meters div {
+.meter {
+  position: relative;
   min-width: 84px;
   padding: 9px 14px 8px;
   border-left: 1px solid var(--line);
   text-align: right;
 }
 
-.meters div:first-child {
+.meter:first-child {
   border-left: 0;
 }
 
@@ -138,12 +139,124 @@ button {
   color: var(--muted);
   font-size: 12px;
   font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .meters strong {
   color: var(--paper);
   font-size: clamp(19px, 2.4vw, 30px);
+  font-variant-numeric: tabular-nums;
   line-height: 1;
+}
+
+/* Primary readouts are larger; secondary ones recede. */
+.meter-score strong {
+  min-width: 4ch;
+  font-size: clamp(24px, 3vw, 38px);
+}
+
+.meter-minor strong {
+  color: var(--muted);
+  font-size: clamp(16px, 1.8vw, 22px);
+}
+
+/* Lives: one pip per life; lost lives are hollow. */
+.meter-lives strong {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+  height: clamp(24px, 3vw, 38px);
+  align-items: center;
+}
+
+.pip {
+  width: 14px;
+  height: 18px;
+  background: var(--mint);
+  box-shadow: 0 0 10px rgba(47, 255, 200, 0.55);
+  transform: skew(-12deg);
+  transition:
+    background 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.pip.is-lost {
+  background: transparent;
+  box-shadow: none;
+  outline: 1px solid rgba(246, 247, 235, 0.3);
+  outline-offset: -1px;
+}
+
+.meter-lives[data-low="true"] .pip:not(.is-lost) {
+  background: var(--coral);
+  box-shadow: 0 0 12px rgba(255, 79, 109, 0.7);
+  animation: pip-pulse 0.9s ease-in-out infinite;
+}
+
+.meter-lives.is-hit {
+  animation: hit-flash 420ms ease-out;
+}
+
+/* Status meters: dim when inactive, colored when relevant. */
+.meter-status {
+  min-width: 96px;
+}
+
+.meter-status[data-state="none"],
+.meter-status[data-state="locked"] {
+  opacity: 0.5;
+}
+
+.meter-status[data-state="power"] strong {
+  color: var(--amber);
+}
+
+.meter-status[data-state="warn"] strong,
+.meter-status[data-state="boss"] strong,
+.meter-status[data-state="flee"] strong {
+  color: var(--coral);
+}
+
+.meter-status[data-state="ready"] strong {
+  color: var(--mint);
+}
+
+.meter-status[data-state="cooling"] strong {
+  color: var(--amber);
+}
+
+.cooldown {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: var(--amber);
+  transform: scaleX(var(--cd, 0));
+  transform-origin: left;
+}
+
+@keyframes pip-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes hit-flash {
+  0% {
+    background: rgba(255, 79, 109, 0.45);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meter-lives[data-low="true"] .pip,
+  .meter-lives.is-hit {
+    animation: none;
+  }
 }
 
 .controls {
@@ -186,8 +299,9 @@ button {
   position: absolute;
   inset: 0;
   display: grid;
-  place-items: center;
-  padding: 24px;
+  place-items: start;
+  /* Keep the card clear of the HUD above and the runner below. */
+  padding: clamp(88px, 14%, 120px) 24px 24px;
   background:
     linear-gradient(90deg, rgba(7, 16, 19, 0.78), rgba(7, 16, 19, 0.24)),
     repeating-linear-gradient(90deg, rgba(246, 247, 235, 0.03) 0 1px, transparent 1px 9px);
@@ -212,18 +326,54 @@ button {
 
 h1 {
   margin: 0;
-  font-family: "ZCOOL KuaiLe", Rajdhani, sans-serif;
-  font-size: clamp(44px, 7vw, 92px);
-  font-weight: 400;
+  font-family: Rajdhani, sans-serif;
+  font-size: clamp(40px, 5.4vw, 72px);
+  font-weight: 700;
+  letter-spacing: 0.01em;
   line-height: 0.96;
+  text-transform: uppercase;
 }
 
 .copy {
-  max-width: 420px;
+  max-width: 540px;
   margin: 18px 0 26px;
   color: rgba(246, 247, 235, 0.78);
   font-size: clamp(16px, 2vw, 20px);
   line-height: 1.55;
+}
+
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  margin: 0 0 24px;
+  padding: 0;
+  list-style: none;
+}
+
+.keys li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.keys span {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+kbd {
+  min-width: 30px;
+  padding: 3px 9px 4px;
+  border: 1px solid var(--line);
+  border-bottom-width: 3px;
+  border-radius: 4px;
+  background: rgba(246, 247, 235, 0.08);
+  color: var(--paper);
+  font: 700 15px Rajdhani, sans-serif;
+  text-align: center;
 }
 
 .start-card button {
@@ -281,30 +431,51 @@ h1 {
     height: 22px;
   }
 
-  .meters div {
+  .meter,
+  .meter-status {
     min-width: 45px;
     padding: 7px 6px;
+  }
+
+  .meter-minor {
+    display: none;
   }
 
   .meters span {
     font-size: 10px;
   }
 
-  .meters strong {
+  .meters strong,
+  .meter-score strong,
+  .meter-minor strong {
     font-size: 16px;
+  }
+
+  .meter-lives strong {
+    height: 16px;
+    gap: 3px;
+  }
+
+  .pip {
+    width: 9px;
+    height: 13px;
+  }
+
+  .keys {
+    display: none;
   }
 }
 
 @media (max-width: 480px) {
-  .brand strong {
+  .mark {
     display: none;
+  }
+
+  .brand strong {
+    font-size: 14px;
   }
 
   .meters span {
     font-size: 9px;
-  }
-
-  .meters strong {
-    font-size: 14px;
   }
 }

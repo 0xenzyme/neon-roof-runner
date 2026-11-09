@@ -17,11 +17,12 @@ const shootBtn = document.querySelector("#shootBtn");
 const W = canvas.width;
 const H = canvas.height;
 const GROUND = 560;
-const BASE_SPEED = 330;
+const BASE_SPEED = 300;
 const TOTAL_LEVELS = 5;
-const GUN_COOLDOWN = 10;
-const MAX_LIVES = 3;
-const BOSS_FLEE_DURATION = 1.25;
+const GUN_COOLDOWN = 8;
+const MAX_LIVES = 4;
+const BOSS_FLEE_DURATION = 2.1;
+const BOSS_WARNING_DISTANCE = 850;
 const keys = new Set();
 
 let state;
@@ -71,6 +72,10 @@ function playSound(name) {
   }
   if (name === "shield") playTone({ frequency: 210, slideTo: 620, duration: 0.2, type: "square", volume: 0.05 });
   if (name === "hit") playTone({ frequency: 140, slideTo: 55, duration: 0.24, type: "sawtooth", volume: 0.07 });
+  if (name === "warning") {
+    playTone({ frequency: 155, slideTo: 90, duration: 0.18, type: "sawtooth", volume: 0.062 });
+    setTimeout(() => playTone({ frequency: 220, slideTo: 110, duration: 0.16, type: "square", volume: 0.052 }), 155);
+  }
   if (name === "boss") playTone({ frequency: 90, slideTo: 180, duration: 0.34, type: "sawtooth", volume: 0.075 });
   if (name === "flee") {
     playTone({ frequency: 720, slideTo: 260, duration: 0.14, type: "square", volume: 0.052 });
@@ -103,12 +108,13 @@ function resetGame() {
     lives: MAX_LIVES,
     combo: 0,
     speed: BASE_SPEED,
-    spawnTimer: 0,
+    spawnTimer: 1.05,
     coinTimer: 0,
     powerTimer: 2.4,
     fleeTimer: 0,
     bossAttackTimer: 1.2,
     attackPowerTimer: 0.9,
+    bossWarningPlayed: false,
     shake: 0,
     message: "",
     shieldTime: 0,
@@ -141,18 +147,31 @@ function resetGame() {
 function levelConfig(level) {
   const final = level === TOTAL_LEVELS;
   return {
-    finishDistance: 2600 + level * 520,
-    bossHp: final ? 680 : 200 + level * 70,
-    bossW: final ? 190 : 120 + level * 8,
-    bossH: final ? 210 : 145 + level * 9,
-    bossX: final ? 930 : 980,
-    bossY: final ? 176 : 230 - level * 4,
-    attackMin: final ? 0.48 : Math.max(0.52, 0.9 - level * 0.07),
-    attackMax: final ? 0.82 : Math.max(0.78, 1.34 - level * 0.08),
-    powerMin: final ? 0.92 : Math.max(0.82, 1.14 - level * 0.05),
-    powerMax: final ? 1.32 : Math.max(1.05, 1.58 - level * 0.06),
-    attackSpeedBonus: final ? 190 : level * 34,
+    finishDistance: 2300 + level * 430,
+    bossHp: final ? 520 : 165 + level * 48,
+    bossW: final ? 216 : 138 + level * 10,
+    bossH: final ? 230 : 160 + level * 8,
+    bossX: final ? 898 : 956,
+    bossY: final ? 154 : 220 - level * 4,
+    attackMin: final ? 0.78 : Math.max(0.92, 1.2 - level * 0.045),
+    attackMax: final ? 1.22 : Math.max(1.2, 1.82 - level * 0.052),
+    powerMin: final ? 0.72 : Math.max(0.74, 1.02 - level * 0.045),
+    powerMax: final ? 1.08 : Math.max(0.96, 1.42 - level * 0.055),
+    attackSpeedBonus: final ? 95 : level * 18,
   };
+}
+
+function bossWarningProgress() {
+  if (!state) return 0;
+  if (state.phase === "flee") return 1;
+  if (state.phase !== "run") return 0;
+  const remaining = levelConfig(state.level).finishDistance - state.distance;
+  return clamp(1 - remaining / BOSS_WARNING_DISTANCE, 0, 1);
+}
+
+function bossWarningRemaining() {
+  if (!state || state.phase !== "run") return 0;
+  return Math.max(0, levelConfig(state.level).finishDistance - state.distance);
 }
 
 function makeBoss(level) {
@@ -183,12 +202,12 @@ function endGame() {
   state.mode = "ended";
   state.message =
     state.phase === "won"
-      ? `五关通关 · ${Math.floor(state.score)} 分 · ${state.coins} 枚金币`
-      : `本轮 ${Math.floor(state.score)} 分 · ${state.coins} 枚金币`;
-  overlay.querySelector("h1").textContent = state.phase === "won" ? "最终 Boss 已击破" : "再跑一轮";
+      ? `All 5 roofs cleared · ${Math.floor(state.score)} pts · ${state.coins} coins`
+      : `This run: ${Math.floor(state.score)} pts · ${state.coins} coins`;
+  overlay.querySelector("h1").textContent = state.phase === "won" ? "Final Boss Down" : "Run Again";
   overlay.querySelector(".eyebrow").textContent = state.phase === "won" ? "ALL ROOFS CLEARED" : "RUN COMPLETE";
   overlay.querySelector(".copy").textContent = state.message;
-  startBtn.textContent = "重新开始";
+  startBtn.textContent = "Play Again";
   overlay.classList.remove("is-hidden");
 }
 
@@ -222,7 +241,7 @@ function shootGun() {
   if (state.mode !== "playing" || state.phase !== "boss" || state.gunCooldown > 0) return;
 
   state.gunCooldown = GUN_COOLDOWN;
-  const damage = state.boss.final ? 42 : 34;
+  const damage = state.boss.final ? 58 : 48;
   const startX = state.runner.x + state.runner.w + 24;
   const startY = state.runner.y + state.runner.h * 0.45;
   const targetX = state.boss.x + state.boss.w * 0.46;
@@ -297,7 +316,7 @@ function spawnPowerup() {
   state.powerups.push({
     x: state.phase === "boss" ? W - 90 : W + 80,
     y: rand(GROUND - 260, GROUND - 150),
-    r: 17,
+    r: 22,
     type,
     taken: false,
   });
@@ -309,7 +328,7 @@ function spawnAttackPowerup() {
   state.attackPowerups.push({
     x: state.phase === "boss" ? W - 120 : W + 70,
     y: rand(GROUND - 280, GROUND - 130),
-    r: type === "bomb" ? 19 : 16,
+    r: type === "bomb" ? 24 : 22,
     type,
     taken: false,
   });
@@ -333,11 +352,12 @@ function triggerBossFlee() {
   state.phase = "flee";
   state.levelTime = 0;
   state.fleeTimer = BOSS_FLEE_DURATION;
+  state.bossWarningPlayed = true;
   state.spawnTimer = 99;
   state.coinTimer = 99;
   state.powerTimer = 99;
   state.shake = 8;
-  state.message = "Boss 要来了";
+  state.message = "Boss incoming";
   playSound("flee");
 
   if (!state.obstacles.some((obstacle) => obstacle.kind !== "barrier")) {
@@ -395,7 +415,8 @@ function enterNextLevel() {
   state.levelTime = 0;
   state.distance = 0;
   state.speed = BASE_SPEED + (state.level - 1) * 26;
-  state.spawnTimer = 0.65;
+  state.bossWarningPlayed = false;
+  state.spawnTimer = 1;
   state.coinTimer = 0.8;
   state.powerTimer = 2.2;
   state.boss = makeBoss(state.level);
@@ -432,7 +453,16 @@ function update(dt) {
   const fieldSpeed = state.speed * (state.slowTime > 0 ? 0.68 : 1);
   const config = levelConfig(state.level);
 
-  if (state.phase === "run" && state.distance >= config.finishDistance) triggerBossFlee();
+  if (state.phase === "run") {
+    const remaining = config.finishDistance - state.distance;
+    if (remaining <= BOSS_WARNING_DISTANCE && !state.bossWarningPlayed) {
+      state.bossWarningPlayed = true;
+      state.shake = 6;
+      state.message = "Boss warning";
+      playSound("warning");
+    }
+    if (state.distance >= config.finishDistance) triggerBossFlee();
+  }
 
   if (state.phase === "flee") {
     state.fleeTimer -= dt;
@@ -442,7 +472,7 @@ function update(dt) {
 
   if (state.phase === "run" && state.spawnTimer <= 0) {
     spawnObstacle();
-    state.spawnTimer = rand(1.02, 1.6) * Math.max(0.68, 1.08 - state.level * 0.045 - state.levelTime * 0.003);
+    state.spawnTimer = rand(1.2, 1.86) * Math.max(0.82, 1.15 - state.level * 0.026 - state.levelTime * 0.0016);
   }
 
   if (state.phase === "run" && state.coinTimer <= 0) {
@@ -452,7 +482,7 @@ function update(dt) {
 
   if (state.phase === "run" && state.powerTimer <= 0) {
     spawnPowerup();
-    state.powerTimer = rand(4.6, 6.8);
+    state.powerTimer = rand(3.8, 5.6);
   }
 
   if (state.phase === "boss" && state.bossAttackTimer <= 0) {
@@ -467,7 +497,7 @@ function update(dt) {
 
   if (state.phase === "boss" && state.powerTimer <= 0) {
     spawnPowerup();
-    state.powerTimer = rand(5.4, 7.8);
+    state.powerTimer = rand(4.4, 6.5);
   }
 
   runner.vy += 2200 * dt;
@@ -613,14 +643,63 @@ function update(dt) {
   syncHud();
 }
 
+const powerMeter = document.querySelector("#powerMeter");
+const gunMeter = document.querySelector("#gunMeter");
+const livesMeter = livesEl.closest(".meter");
+let renderedLives = -1;
+
+// syncHud runs every frame; only touch the DOM when a value changed.
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function setState(el, value) {
+  if (el.dataset.state !== value) el.dataset.state = value;
+}
+
+function renderLives() {
+  if (renderedLives === state.lives && livesEl.children.length === state.maxLives) return;
+
+  if (state.lives < renderedLives) {
+    livesMeter.classList.remove("is-hit");
+    void livesMeter.offsetWidth; // restart the flash animation
+    livesMeter.classList.add("is-hit");
+  }
+  renderedLives = state.lives;
+
+  livesEl.replaceChildren(
+    ...Array.from({ length: state.maxLives }, (_, i) => {
+      const pip = document.createElement("i");
+      pip.className = i < state.lives ? "pip" : "pip is-lost";
+      return pip;
+    }),
+  );
+  livesEl.setAttribute("aria-label", `${state.lives} of ${state.maxLives} lives`);
+  livesMeter.dataset.low = String(state.lives === 1);
+}
+
+function powerState() {
+  if (state.phase === "boss") return "boss";
+  if (state.phase === "flee") return "flee";
+  if (bossWarningProgress() > 0) return "warn";
+  return activePowerText() === "-" ? "none" : "power";
+}
+
 function syncHud() {
-  levelEl.textContent = `${state.level}/${TOTAL_LEVELS}`;
-  scoreEl.textContent = Math.floor(state.score).toString();
-  coinsEl.textContent = state.coins.toString();
-  livesEl.textContent = `${state.lives}/${state.maxLives}`;
-  speedEl.textContent = `${(state.speed / BASE_SPEED).toFixed(1)}x`;
-  powerEl.textContent = activePowerText();
-  gunEl.textContent = state.gunCooldown > 0 ? `${Math.ceil(state.gunCooldown)}s` : "READY";
+  setText(levelEl, `${state.level}/${TOTAL_LEVELS}`);
+  setText(scoreEl, Math.floor(state.score).toString());
+  setText(coinsEl, state.coins.toString());
+  setText(speedEl, `${(state.speed / BASE_SPEED).toFixed(1)}x`);
+  renderLives();
+
+  setText(powerEl, activePowerText());
+  setState(powerMeter, powerState());
+
+  // The gun only fires during the boss fight, so show it as locked otherwise.
+  const gunState = state.phase !== "boss" ? "locked" : state.gunCooldown > 0 ? "cooling" : "ready";
+  setText(gunEl, gunState === "locked" ? "BOSS" : gunState === "cooling" ? `${Math.ceil(state.gunCooldown)}s` : "READY");
+  setState(gunMeter, gunState);
+  gunMeter.style.setProperty("--cd", gunState === "cooling" ? (1 - state.gunCooldown / GUN_COOLDOWN).toFixed(2) : "0");
 }
 
 function applyPowerup(type) {
@@ -635,10 +714,11 @@ function applyPowerup(type) {
 
 function activePowerText() {
   if (state.phase === "boss") return `B ${Math.ceil(state.boss.hp)}`;
-  if (state.phase === "flee") return "逃!";
-  if (state.shieldTime > 0) return `盾 ${Math.ceil(state.shieldTime)}`;
-  if (state.magnetTime > 0) return `吸 ${Math.ceil(state.magnetTime)}`;
-  if (state.slowTime > 0) return `慢 ${Math.ceil(state.slowTime)}`;
+  if (state.phase === "flee") return "FLEE";
+  if (bossWarningProgress() > 0) return "WARN";
+  if (state.shieldTime > 0) return `SHD ${Math.ceil(state.shieldTime)}`;
+  if (state.magnetTime > 0) return `MAG ${Math.ceil(state.magnetTime)}`;
+  if (state.slowTime > 0) return `SLOW ${Math.ceil(state.slowTime)}`;
   return "-";
 }
 
@@ -658,7 +738,7 @@ function takeDamage() {
 
   state.lives -= 1;
   state.combo = 0;
-  runner.invincible = 1.35;
+  runner.invincible = 1.65;
   state.shake = 12;
   playSound("hit");
   burst(runner.x + runner.w, runner.y + runner.h / 2, "#4cc9f0", 22);
@@ -671,7 +751,7 @@ function takeDamage() {
 }
 
 function fireBossShot(type) {
-  const damage = type === "bomb" ? 34 : type === "blade" ? 24 : 18;
+  const damage = type === "bomb" ? 48 : type === "blade" ? 34 : 26;
   const startX = state.runner.x + state.runner.w;
   const startY = state.runner.y + state.runner.h * 0.42;
   const targetX = state.boss.x + state.boss.w * 0.42;
@@ -721,6 +801,7 @@ function draw() {
   drawShots();
   drawRunner();
   drawParticles();
+  drawBossWarning();
   drawVignette();
   ctx.restore();
 }
@@ -751,17 +832,19 @@ function drawSky() {
 }
 
 function drawCity() {
-  drawBuildings(0.18, 390, "#132b30", "rgba(76,201,240,0.32)");
-  drawBuildings(0.38, 470, "#0d2024", "rgba(47,255,200,0.28)");
+  drawBuildings(0.18, 390, "#173339", "rgba(76,201,240,0.45)", "rgba(76,201,240,0.35)");
+  drawBuildings(0.38, 470, "#0f272c", "rgba(47,255,200,0.42)", "rgba(47,255,200,0.4)");
 }
 
-function drawBuildings(layerSpeed, baseY, color, windowColor) {
+function drawBuildings(layerSpeed, baseY, color, windowColor, edgeColor) {
   const offset = (state.distance * layerSpeed) % 190;
   for (let x = -190; x < W + 190; x += 190) {
     const bx = x - offset;
     const h = 90 + ((x * 13) % 180);
     ctx.fillStyle = color;
     ctx.fillRect(bx, baseY - h, 134, h);
+    ctx.fillStyle = edgeColor; // neon rim on the rooftop
+    ctx.fillRect(bx, baseY - h, 134, 2);
     ctx.fillStyle = windowColor;
     for (let yy = baseY - h + 18; yy < baseY - 16; yy += 26) {
       ctx.fillRect(bx + 18, yy, 16, 5);
@@ -772,8 +855,28 @@ function drawBuildings(layerSpeed, baseY, color, windowColor) {
 }
 
 function drawTrack() {
-  ctx.fillStyle = "#081113";
+  // Below the road: a receding neon grid instead of a flat black band.
+  const below = ctx.createLinearGradient(0, GROUND, 0, H);
+  below.addColorStop(0, "#0b1a1d");
+  below.addColorStop(1, "#1d0d15");
+  ctx.fillStyle = below;
   ctx.fillRect(0, GROUND, W, H - GROUND);
+
+  ctx.strokeStyle = "rgba(47,255,200,0.12)";
+  ctx.lineWidth = 1;
+  const gridOffset = (state.distance * 0.85) % 120;
+  for (let x = -120; x < W + 120; x += 120) {
+    ctx.beginPath();
+    ctx.moveTo(x - gridOffset + 60, GROUND + 86);
+    ctx.lineTo((x - gridOffset - W / 2) * 1.8 + W / 2 + 60, H);
+    ctx.stroke();
+  }
+  for (const y of [GROUND + 106, GROUND + 132, GROUND + 148]) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+    ctx.stroke();
+  }
 
   ctx.fillStyle = "#17272a";
   ctx.beginPath();
@@ -784,12 +887,16 @@ function drawTrack() {
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = "rgba(47,255,200,0.52)";
+  ctx.save();
+  ctx.strokeStyle = "rgba(47,255,200,0.7)";
+  ctx.shadowColor = "#2fffc8";
+  ctx.shadowBlur = 14;
   ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.moveTo(0, GROUND + 2);
   ctx.lineTo(W, GROUND + 2);
   ctx.stroke();
+  ctx.restore();
 
   const dashOffset = (state.distance * 0.85) % 92;
   for (let x = -92; x < W + 92; x += 92) {
@@ -930,13 +1037,7 @@ function drawRunner() {
 function drawObstacles() {
   for (const obstacle of state.obstacles) {
     if (obstacle.kind === "barrier") {
-      ctx.fillStyle = "#ffbf3f";
-      roundedRect(obstacle.x, obstacle.y, obstacle.w, obstacle.h, 5);
-      ctx.fill();
-      ctx.fillStyle = "rgba(7,16,19,0.44)";
-      for (let y = obstacle.y + 12; y < obstacle.y + obstacle.h - 8; y += 18) {
-        ctx.fillRect(obstacle.x + 8, y, obstacle.w - 16, 5);
-      }
+      drawDangerCrate(obstacle);
     } else if (obstacle.kind === "groundBeast") {
       drawMonster(obstacle, false);
     } else {
@@ -951,6 +1052,170 @@ function drawObstacles() {
   }
 }
 
+function drawDangerCrate(crate) {
+  const x = crate.x;
+  const y = crate.y;
+  const w = crate.w;
+  const h = crate.h;
+  const spikeCount = Math.max(3, Math.floor(w / 13));
+  const spikeStep = w / spikeCount;
+
+  ctx.save();
+
+  ctx.fillStyle = "rgba(255,79,109,0.18)";
+  ctx.beginPath();
+  ctx.ellipse(x + w / 2, y + h + 10, w * 0.68, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#ffbf3f";
+  roundedRect(x, y, w, h, 5);
+  ctx.fill();
+  ctx.strokeStyle = "#071013";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = "rgba(7,16,19,0.46)";
+  ctx.fillRect(x + 5, y + 8, w - 10, 8);
+  ctx.fillRect(x + 5, y + h - 15, w - 10, 8);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x + 5, y + h - 17, w - 10, 10);
+  ctx.clip();
+  for (let stripeX = x - h; stripeX < x + w + h; stripeX += 18) {
+    ctx.fillStyle = "rgba(255,79,109,0.62)";
+    ctx.beginPath();
+    ctx.moveTo(stripeX, y + h - 17);
+    ctx.lineTo(stripeX + 9, y + h - 17);
+    ctx.lineTo(stripeX + 21, y + h - 7);
+    ctx.lineTo(stripeX + 12, y + h - 7);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.fillStyle = "#f6f7eb";
+  ctx.strokeStyle = "#071013";
+  ctx.lineWidth = 2;
+  for (let i = 0; i < spikeCount; i += 1) {
+    const sx = x + i * spikeStep + spikeStep / 2;
+    ctx.beginPath();
+    ctx.moveTo(sx - 7, y + 1);
+    ctx.lineTo(sx, y - 15);
+    ctx.lineTo(sx + 7, y + 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "#ff4f6d";
+  ctx.beginPath();
+  ctx.moveTo(x + w / 2, y + 20);
+  ctx.lineTo(x + w / 2 + 15, y + 45);
+  ctx.lineTo(x + w / 2 - 15, y + 45);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#071013";
+  ctx.font = "700 21px Rajdhani, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("!", x + w / 2, y + 38);
+
+  ctx.fillStyle = "#071013";
+  for (let studY = y + 20; studY < y + h - 22; studY += 16) {
+    ctx.beginPath();
+    ctx.arc(x + 9, studY, 3, 0, Math.PI * 2);
+    ctx.arc(x + w - 9, studY, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawBossWarning() {
+  const progress = bossWarningProgress();
+  if (progress <= 0) return;
+
+  const activeFlee = state.phase === "flee";
+  const alpha = activeFlee ? 1 : clamp(0.28 + progress * 0.82, 0, 1);
+  const pulse = (Math.sin(state.time * 10) + 1) / 2;
+  const remaining = bossWarningRemaining();
+  const warningText = activeFlee ? `BOSS ${Math.max(1, Math.ceil(state.fleeTimer))}` : `BOSS ${Math.ceil(remaining / 10) * 10}m`;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  ctx.fillStyle = `rgba(255,79,109,${0.04 + pulse * 0.07})`;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = `rgba(255,79,109,${0.16 + pulse * 0.16})`;
+  ctx.fillRect(0, 0, W, 9);
+  ctx.fillRect(0, GROUND - 30, W, 5);
+
+  const stripeOffset = (state.time * 130) % 56;
+  for (let x = -70; x < W + 70; x += 56) {
+    ctx.fillStyle = "rgba(255,191,63,0.35)";
+    ctx.beginPath();
+    ctx.moveTo(x + stripeOffset, GROUND - 28);
+    ctx.lineTo(x + stripeOffset + 24, GROUND - 28);
+    ctx.lineTo(x + stripeOffset + 8, GROUND - 4);
+    ctx.lineTo(x + stripeOffset - 16, GROUND - 4);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const bannerW = activeFlee ? 520 : 460;
+  const bannerH = 78;
+  const bx = (W - bannerW) / 2;
+  const by = 92;
+
+  ctx.fillStyle = "rgba(7,16,19,0.86)";
+  roundedRect(bx, by, bannerW, bannerH, 7);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(255,79,109,${0.68 + pulse * 0.28})`;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = "#ff4f6d";
+  ctx.beginPath();
+  ctx.moveTo(bx + 40, by + 17);
+  ctx.lineTo(bx + 70, by + 63);
+  ctx.lineTo(bx + 10, by + 63);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#071013";
+  ctx.font = "700 31px Rajdhani, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("!", bx + 40, by + 49);
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#ffbf3f";
+  ctx.font = "700 18px Rajdhani, sans-serif";
+  ctx.fillText("BOSS WARNING", bx + 92, by + 28);
+
+  ctx.fillStyle = "#f6f7eb";
+  ctx.font = "700 24px Rajdhani, sans-serif";
+  ctx.fillText(activeFlee ? "ROOFTOP RUMBLE" : "HOSTILE INBOUND", bx + 92, by + 58);
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#ff4f6d";
+  ctx.font = "700 32px Rajdhani, sans-serif";
+  ctx.fillText(warningText, bx + bannerW - 22, by + 49);
+
+  ctx.strokeStyle = `rgba(255,79,109,${0.2 + pulse * 0.3})`;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(W - 170, 160, 118, 174);
+  ctx.beginPath();
+  ctx.moveTo(W - 170, 160 + pulse * 174);
+  ctx.lineTo(W - 52, 160 + pulse * 174);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 function drawBoss() {
   if (state.phase !== "boss" && state.phase !== "won") return;
 
@@ -958,73 +1223,327 @@ function drawBoss() {
   const bob = Math.sin(state.time * 2.4) * 8;
   const x = boss.x;
   const y = boss.y + bob;
+  const centerX = x + boss.w / 2;
+  const hpRatio = boss.hp / boss.maxHp;
+  const eyeGlow = 0.55 + Math.sin(state.time * 9) * 0.2;
 
-  ctx.fillStyle = "rgba(76,201,240,0.18)";
+  function drawClaw(baseX, baseY, dir) {
+    ctx.fillStyle = boss.final ? "#f6f7eb" : "#ffbf3f";
+    for (let i = 0; i < 3; i += 1) {
+      const cy = baseY + i * 14;
+      ctx.beginPath();
+      ctx.moveTo(baseX, cy);
+      ctx.lineTo(baseX + dir * 28, cy + 6);
+      ctx.lineTo(baseX, cy + 13);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  ctx.save();
+
+  const aura = ctx.createRadialGradient(centerX, y + boss.h * 0.42, 22, centerX, y + boss.h * 0.45, boss.final ? 230 : 170);
+  aura.addColorStop(0, "rgba(255,79,109,0.34)");
+  aura.addColorStop(0.58, "rgba(255,79,109,0.12)");
+  aura.addColorStop(1, "rgba(255,79,109,0)");
+  ctx.fillStyle = aura;
   ctx.beginPath();
-  ctx.ellipse(x + boss.w / 2, GROUND + 18, 82, 14, 0, 0, Math.PI * 2);
+  ctx.arc(centerX, y + boss.h * 0.45, boss.final ? 230 : 170, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = boss.final ? "#3b2430" : "#24363a";
-  roundedRect(x, y, boss.w, boss.h, 16);
-  ctx.fill();
-
-  ctx.fillStyle = boss.final ? "#ffbf3f" : "#4cc9f0";
-  roundedRect(x + 18, y + 18, boss.w - 36, 44, 10);
-  ctx.fill();
-
-  ctx.fillStyle = "#071013";
+  ctx.fillStyle = "rgba(255,79,109,0.18)";
   ctx.beginPath();
-  ctx.arc(x + 46, y + 40, 8, 0, Math.PI * 2);
-  ctx.arc(x + 86, y + 40, 8, 0, Math.PI * 2);
+  ctx.ellipse(centerX, GROUND + 19, boss.w * 0.58, 17, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = boss.final ? "#ff4f6d" : "#ffbf3f";
-  ctx.lineWidth = 7;
-  ctx.lineCap = "round";
+  ctx.fillStyle = boss.final ? "#15070d" : "#11191c";
+  for (let i = 0; i < 7; i += 1) {
+    const sx = x + 18 + i * ((boss.w - 36) / 6);
+    const spikeH = (boss.final ? 48 : 34) + (i % 2) * 16;
+    ctx.beginPath();
+    ctx.moveTo(sx - 14, y + 54);
+    ctx.lineTo(sx, y + 54 - spikeH);
+    ctx.lineTo(sx + 18, y + 58);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.fillStyle = boss.final ? "#e9e0d6" : "#ffbf3f";
   ctx.beginPath();
-  ctx.moveTo(x + 8, y + 78);
-  ctx.lineTo(x - 22, y + 116);
-  ctx.moveTo(x + boss.w - 8, y + 78);
-  ctx.lineTo(x + boss.w + 24, y + 112);
+  ctx.moveTo(x + 38, y + 22);
+  ctx.lineTo(x + 8, y - 43);
+  ctx.lineTo(x + 76, y + 4);
+  ctx.closePath();
+  ctx.moveTo(x + boss.w - 38, y + 22);
+  ctx.lineTo(x + boss.w - 8, y - 43);
+  ctx.lineTo(x + boss.w - 76, y + 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#071013";
+  ctx.lineWidth = 3;
   ctx.stroke();
 
+  ctx.fillStyle = boss.final ? "#26101a" : "#17262a";
+  roundedRect(x, y + 46, boss.w, boss.h - 34, 24);
+  ctx.fill();
+  ctx.strokeStyle = boss.final ? "#ff4f6d" : "#ffbf3f";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = boss.final ? "#0c070a" : "#11181b";
+  roundedRect(x + 18, y + 12, boss.w - 36, 92, 18);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,79,109,0.64)";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = `rgba(255,79,109,${eyeGlow})`;
+  roundedRect(x + 36, y + 40, boss.w * 0.27, 20, 3);
+  ctx.fill();
+  roundedRect(x + boss.w - 36 - boss.w * 0.27, y + 40, boss.w * 0.27, 20, 3);
+  ctx.fill();
+
+  ctx.fillStyle = "#ffbf3f";
+  ctx.beginPath();
+  ctx.moveTo(x + 41, y + 40);
+  ctx.lineTo(x + 41 + boss.w * 0.25, y + 44);
+  ctx.lineTo(x + 41 + boss.w * 0.06, y + 60);
+  ctx.closePath();
+  ctx.moveTo(x + boss.w - 41, y + 40);
+  ctx.lineTo(x + boss.w - 41 - boss.w * 0.25, y + 44);
+  ctx.lineTo(x + boss.w - 41 - boss.w * 0.06, y + 60);
+  ctx.closePath();
+  ctx.fill();
+
   if (boss.final) {
-    ctx.strokeStyle = "#4cc9f0";
-    ctx.lineWidth = 5;
+    ctx.fillStyle = "#4cc9f0";
     ctx.beginPath();
-    ctx.moveTo(x + 32, y - 4);
-    ctx.lineTo(x + 18, y - 36);
-    ctx.moveTo(x + boss.w - 32, y - 4);
-    ctx.lineTo(x + boss.w - 18, y - 36);
+    ctx.arc(centerX, y + 30, 11 + Math.sin(state.time * 7) * 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#071013";
+    ctx.beginPath();
+    ctx.arc(centerX, y + 30, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = "#071013";
+  roundedRect(x + 34, y + 72, boss.w - 68, 33, 7);
+  ctx.fill();
+  ctx.fillStyle = "#f6f7eb";
+  const teeth = boss.final ? 8 : 6;
+  for (let i = 0; i < teeth; i += 1) {
+    const tx = x + 44 + i * ((boss.w - 88) / Math.max(1, teeth - 1));
+    ctx.beginPath();
+    ctx.moveTo(tx - 7, y + 75);
+    ctx.lineTo(tx + 7, y + 75);
+    ctx.lineTo(tx, y + 95 + (i % 2) * 5);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = boss.final ? "#ff4f6d" : "#ffbf3f";
+  ctx.lineWidth = 9;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(x + 12, y + 106);
+  ctx.lineTo(x - 38, y + 142);
+  ctx.lineTo(x - 22, y + 190);
+  ctx.moveTo(x + boss.w - 12, y + 106);
+  ctx.lineTo(x + boss.w + 42, y + 138);
+  ctx.lineTo(x + boss.w + 26, y + 190);
+  ctx.stroke();
+  drawClaw(x - 24, y + 178, -1);
+  drawClaw(x + boss.w + 24, y + 178, 1);
+
+  ctx.fillStyle = "#071013";
+  roundedRect(centerX - 34, y + 122, 68, 76, 12);
+  ctx.fill();
+  ctx.strokeStyle = "#ff4f6d";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = `rgba(255,79,109,${0.52 + eyeGlow * 0.22})`;
+  ctx.beginPath();
+  ctx.arc(centerX, y + 158, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ffbf3f";
+  ctx.beginPath();
+  ctx.arc(centerX, y + 158, 11, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "rgba(246,247,235,0.16)";
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 5; i += 1) {
+    const ry = y + 120 + i * 20;
+    ctx.beginPath();
+    ctx.moveTo(x + 24, ry);
+    ctx.lineTo(x + boss.w - 24, ry + Math.sin(state.time * 5 + i) * 4);
     ctx.stroke();
   }
 
-  ctx.fillStyle = "rgba(7,16,19,0.72)";
-  roundedRect(x - 12, y - 28, boss.w + 24, 14, 7);
+  ctx.fillStyle = "rgba(7,16,19,0.76)";
+  roundedRect(x - 12, y - 30, boss.w + 24, 14, 7);
   ctx.fill();
-  ctx.fillStyle = "#ffbf3f";
-  roundedRect(x - 10, y - 26, (boss.w + 20) * (boss.hp / boss.maxHp), 10, 5);
+  ctx.fillStyle = boss.final ? "#ff4f6d" : "#ffbf3f";
+  roundedRect(x - 10, y - 28, (boss.w + 20) * hpRatio, 10, 5);
   ctx.fill();
+
+  ctx.restore();
 }
 
 function drawBossAttacks() {
   for (const attack of state.attacks) {
     if (attack.kind === "spark") {
-      ctx.fillStyle = "#4cc9f0";
-      roundedRect(attack.x, attack.y, attack.w, attack.h, 8);
-      ctx.fill();
-      ctx.fillStyle = "rgba(7,16,19,0.5)";
-      ctx.fillRect(attack.x + 8, attack.y + 17, attack.w - 16, 7);
+      drawBossGroundAttack(attack);
     } else {
-      ctx.fillStyle = "#f6f7eb";
-      ctx.beginPath();
-      ctx.arc(attack.x + attack.w / 2, attack.y + attack.h / 2, attack.w / 2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#4cc9f0";
-      ctx.lineWidth = 4;
-      ctx.stroke();
+      drawBossOrbAttack(attack);
     }
   }
+}
+
+function drawBossGroundAttack(attack) {
+  const x = attack.x;
+  const y = attack.y;
+  const w = attack.w;
+  const h = attack.h;
+  const pulse = 0.5 + Math.sin(state.time * 12 + attack.floatOffset) * 0.5;
+
+  ctx.save();
+
+  ctx.fillStyle = `rgba(255,79,109,${0.2 + pulse * 0.16})`;
+  ctx.beginPath();
+  ctx.ellipse(x + w / 2, y + h + 7, w * 0.75, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#16090d";
+  roundedRect(x, y + 7, w, h - 6, 9);
+  ctx.fill();
+  ctx.strokeStyle = "#ff4f6d";
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x + 6, y + h - 12, w - 12, 8);
+  ctx.clip();
+  for (let stripeX = x - 18; stripeX < x + w + 18; stripeX += 18) {
+    ctx.fillStyle = "rgba(255,191,63,0.72)";
+    ctx.beginPath();
+    ctx.moveTo(stripeX, y + h - 12);
+    ctx.lineTo(stripeX + 8, y + h - 12);
+    ctx.lineTo(stripeX + 20, y + h - 4);
+    ctx.lineTo(stripeX + 12, y + h - 4);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.fillStyle = "#f6f7eb";
+  for (let i = 0; i < 4; i += 1) {
+    const sx = x + 8 + i * ((w - 16) / 3);
+    ctx.beginPath();
+    ctx.moveTo(sx - 6, y + 9);
+    ctx.lineTo(sx, y - 6);
+    ctx.lineTo(sx + 6, y + 9);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = "#ffbf3f";
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(x + 8, y + h * 0.48);
+  ctx.lineTo(x + w * 0.32, y + h * 0.32);
+  ctx.lineTo(x + w * 0.47, y + h * 0.62);
+  ctx.lineTo(x + w * 0.68, y + h * 0.34);
+  ctx.lineTo(x + w - 8, y + h * 0.54);
+  ctx.stroke();
+
+  ctx.fillStyle = "#ff4f6d";
+  ctx.beginPath();
+  ctx.moveTo(x + w * 0.5, y + 13);
+  ctx.lineTo(x + w * 0.68, y + h * 0.58);
+  ctx.lineTo(x + w * 0.32, y + h * 0.58);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#071013";
+  ctx.font = "700 20px Rajdhani, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("!", x + w / 2, y + h * 0.46);
+
+  ctx.strokeStyle = `rgba(255,79,109,${0.45 + pulse * 0.35})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x - 20, y + h * 0.32);
+  ctx.lineTo(x - 5, y + h * 0.32);
+  ctx.moveTo(x - 15, y + h * 0.66);
+  ctx.lineTo(x - 2, y + h * 0.66);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawBossOrbAttack(attack) {
+  const cx = attack.x + attack.w / 2;
+  const cy = attack.y + attack.h / 2;
+  const radius = attack.w / 2;
+  const pulse = 0.5 + Math.sin(state.time * 10 + attack.floatOffset) * 0.5;
+
+  ctx.save();
+
+  ctx.fillStyle = `rgba(255,79,109,${0.15 + pulse * 0.14})`;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius + 14 + pulse * 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = `rgba(255,79,109,${0.78 + pulse * 0.2})`;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius + 8, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(255,191,63,0.68)";
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 5]);
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius + 14, state.time * 2, state.time * 2 + Math.PI * 1.55);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const core = ctx.createRadialGradient(cx - radius * 0.24, cy - radius * 0.24, 2, cx, cy, radius);
+  core.addColorStop(0, "#f6f7eb");
+  core.addColorStop(0.45, "#ffbf3f");
+  core.addColorStop(1, "#ff4f6d");
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "#071013";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius - 2, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = "#071013";
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius * 0.32, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "#ff4f6d";
+  ctx.lineWidth = 3;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(cx - radius * 0.42, cy);
+  ctx.lineTo(cx + radius * 0.42, cy);
+  ctx.moveTo(cx, cy - radius * 0.42);
+  ctx.lineTo(cx, cy + radius * 0.42);
+  ctx.stroke();
+
+  ctx.restore();
 }
 
 function drawShots() {
@@ -1047,44 +1566,161 @@ function drawMonster(monster, flying) {
   const bob = flying ? Math.sin(state.time * 8 + monster.floatOffset) * 3 : 0;
   const x = monster.x;
   const y = monster.y + bob;
-  ctx.fillStyle = flying ? "#4cc9f0" : "#7ad66d";
+  const bodyColor = flying ? "#2b8fb2" : "#4f9d3d";
+  const dangerColor = flying ? "#ff4f6d" : "#ffbf3f";
+  const pulse = 0.5 + Math.sin(state.time * 9 + monster.floatOffset) * 0.18;
+
+  ctx.save();
+
+  ctx.fillStyle = `rgba(255,79,109,${0.16 + pulse * 0.12})`;
+  ctx.beginPath();
+  ctx.ellipse(x + monster.w / 2, y + monster.h * 0.62, monster.w * 0.72, monster.h * 0.58, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = dangerColor;
+  ctx.beginPath();
+  ctx.moveTo(x + monster.w * 0.2, y + 5);
+  ctx.lineTo(x + monster.w * 0.06, y - 18);
+  ctx.lineTo(x + monster.w * 0.38, y - 2);
+  ctx.closePath();
+  ctx.moveTo(x + monster.w * 0.8, y + 5);
+  ctx.lineTo(x + monster.w * 0.94, y - 18);
+  ctx.lineTo(x + monster.w * 0.62, y - 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#071013";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  if (flying) {
+    ctx.fillStyle = "rgba(76,201,240,0.5)";
+    ctx.beginPath();
+    ctx.moveTo(x + 4, y + monster.h * 0.42);
+    ctx.lineTo(x - 24, y + monster.h * 0.18);
+    ctx.lineTo(x - 12, y + monster.h * 0.62);
+    ctx.closePath();
+    ctx.moveTo(x + monster.w - 4, y + monster.h * 0.42);
+    ctx.lineTo(x + monster.w + 24, y + monster.h * 0.18);
+    ctx.lineTo(x + monster.w + 12, y + monster.h * 0.62);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#071013";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = bodyColor;
   roundedRect(x, y, monster.w, monster.h, 10);
+  ctx.fill();
+  ctx.strokeStyle = "#071013";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = "rgba(7,16,19,0.3)";
+  for (let i = 0; i < 3; i += 1) {
+    ctx.beginPath();
+    ctx.arc(x + monster.w * (0.28 + i * 0.22), y + monster.h * 0.2, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = dangerColor;
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(x + 8, y + monster.h * 0.58);
+  ctx.lineTo(x - 12, y + monster.h * 0.72);
+  ctx.moveTo(x + monster.w - 8, y + monster.h * 0.58);
+  ctx.lineTo(x + monster.w + 12, y + monster.h * 0.72);
+  ctx.stroke();
+
+  ctx.fillStyle = "#ff4f6d";
+  ctx.beginPath();
+  ctx.moveTo(x + monster.w * 0.22, y + monster.h * 0.32);
+  ctx.lineTo(x + monster.w * 0.43, y + monster.h * 0.4);
+  ctx.lineTo(x + monster.w * 0.24, y + monster.h * 0.48);
+  ctx.closePath();
+  ctx.moveTo(x + monster.w * 0.78, y + monster.h * 0.32);
+  ctx.lineTo(x + monster.w * 0.57, y + monster.h * 0.4);
+  ctx.lineTo(x + monster.w * 0.76, y + monster.h * 0.48);
+  ctx.closePath();
   ctx.fill();
 
   ctx.fillStyle = "#071013";
   ctx.beginPath();
-  ctx.arc(x + monster.w * 0.34, y + monster.h * 0.36, 4, 0, Math.PI * 2);
-  ctx.arc(x + monster.w * 0.68, y + monster.h * 0.36, 4, 0, Math.PI * 2);
+  ctx.arc(x + monster.w * 0.34, y + monster.h * 0.4, 3.5, 0, Math.PI * 2);
+  ctx.arc(x + monster.w * 0.66, y + monster.h * 0.4, 3.5, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = "#071013";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(x + monster.w * 0.28, y + monster.h * 0.68);
-  ctx.lineTo(x + monster.w * 0.72, y + monster.h * 0.68);
-  ctx.stroke();
+  ctx.fillStyle = "#071013";
+  roundedRect(x + monster.w * 0.23, y + monster.h * 0.62, monster.w * 0.54, monster.h * 0.2, 4);
+  ctx.fill();
+
+  ctx.fillStyle = "#f6f7eb";
+  const teeth = 4;
+  for (let i = 0; i < teeth; i += 1) {
+    const tx = x + monster.w * 0.3 + i * (monster.w * 0.13);
+    ctx.beginPath();
+    ctx.moveTo(tx, y + monster.h * 0.64);
+    ctx.lineTo(tx + monster.w * 0.08, y + monster.h * 0.64);
+    ctx.lineTo(tx + monster.w * 0.04, y + monster.h * 0.8);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.fillStyle = "#f6f7eb";
+  for (let i = 0; i < 3; i += 1) {
+    const clawY = y + monster.h * (0.72 + i * 0.08);
+    ctx.beginPath();
+    ctx.moveTo(x - 8, clawY);
+    ctx.lineTo(x - 21, clawY + 5);
+    ctx.lineTo(x - 8, clawY + 10);
+    ctx.closePath();
+    ctx.moveTo(x + monster.w + 8, clawY);
+    ctx.lineTo(x + monster.w + 21, clawY + 5);
+    ctx.lineTo(x + monster.w + 8, clawY + 10);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   if (!flying) {
-    ctx.strokeStyle = "#2fffc8";
+    ctx.strokeStyle = "#ff4f6d";
     ctx.lineWidth = 5;
+    ctx.lineCap = "round";
     ctx.beginPath();
     ctx.moveTo(x + 10, y + monster.h);
-    ctx.lineTo(x + 4, y + monster.h + 10);
+    ctx.lineTo(x + 2, y + monster.h + 12);
     ctx.moveTo(x + monster.w - 10, y + monster.h);
-    ctx.lineTo(x + monster.w - 2, y + monster.h + 10);
+    ctx.lineTo(x + monster.w - 2, y + monster.h + 12);
     ctx.stroke();
   }
+
+  ctx.restore();
 }
 
 function drawPickups() {
   for (const pickup of state.pickups) {
     ctx.save();
     ctx.translate(pickup.x, pickup.y);
-    ctx.rotate(state.time * 5);
+    ctx.rotate(Math.sin(state.time * 5 + pickup.x * 0.02) * 0.16);
+
+    ctx.fillStyle = "rgba(255,191,63,0.18)";
+    ctx.beginPath();
+    ctx.arc(0, 0, pickup.r + 9, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.fillStyle = "#ffbf3f";
     ctx.beginPath();
-    ctx.ellipse(0, 0, pickup.r * 0.72, pickup.r, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, pickup.r * 0.76, pickup.r, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = "#f6f7eb";
+    ctx.beginPath();
+    ctx.ellipse(-3, -4, pickup.r * 0.28, pickup.r * 0.48, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#071013";
+    ctx.font = "700 13px Rajdhani, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("$", 1, 1);
     ctx.strokeStyle = "rgba(246,247,235,0.78)";
     ctx.lineWidth = 2;
     ctx.stroke();
@@ -1096,27 +1732,9 @@ function drawPowerups() {
   for (const powerup of state.powerups) {
     ctx.save();
     ctx.translate(powerup.x, powerup.y);
-    ctx.rotate(Math.sin(state.time * 3) * 0.18);
-    ctx.fillStyle = powerColor(powerup.type);
-    ctx.beginPath();
-    for (let i = 0; i < 6; i += 1) {
-      const angle = (Math.PI * 2 * i) / 6;
-      const radius = i % 2 === 0 ? powerup.r : powerup.r * 0.72;
-      const x = Math.cos(angle) * radius;
-      const y = Math.sin(angle) * radius;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "rgba(246,247,235,0.82)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = "#071013";
-    ctx.font = "700 15px Rajdhani, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(powerLabel(powerup.type), 0, 1);
+    ctx.rotate(Math.sin(state.time * 3 + powerup.x * 0.01) * 0.12);
+    drawPowerupBadge(powerup.r, powerColor(powerup.type));
+    drawPowerupIcon(powerup.type, powerup.r);
     ctx.restore();
   }
 }
@@ -1125,26 +1743,220 @@ function drawAttackPowerups() {
   for (const powerup of state.attackPowerups) {
     ctx.save();
     ctx.translate(powerup.x, powerup.y);
-    ctx.rotate(state.time * 3);
-    ctx.fillStyle = attackPowerColor(powerup.type);
-    ctx.beginPath();
-    ctx.moveTo(0, -powerup.r);
-    ctx.lineTo(powerup.r * 0.78, -powerup.r * 0.12);
-    ctx.lineTo(powerup.r * 0.34, powerup.r);
-    ctx.lineTo(-powerup.r * 0.34, powerup.r);
-    ctx.lineTo(-powerup.r * 0.78, -powerup.r * 0.12);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "rgba(246,247,235,0.88)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = "#071013";
-    ctx.font = "700 14px Rajdhani, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(attackPowerLabel(powerup.type), 0, 1);
+    ctx.rotate(Math.sin(state.time * 4 + powerup.x * 0.015) * 0.18);
+    drawPowerupBadge(powerup.r, attackPowerColor(powerup.type));
+    drawAttackPowerupIcon(powerup.type, powerup.r);
     ctx.restore();
   }
+}
+
+function colorWithAlpha(hex, alpha) {
+  const value = hex.replace("#", "");
+  const r = parseInt(value.slice(0, 2), 16);
+  const g = parseInt(value.slice(2, 4), 16);
+  const b = parseInt(value.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function drawPowerupBadge(radius, color) {
+  ctx.fillStyle = colorWithAlpha(color, 0.18);
+  ctx.beginPath();
+  ctx.arc(0, 0, radius + 10, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "rgba(7,16,19,0.86)";
+  ctx.beginPath();
+  ctx.arc(0, 0, radius + 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius + 2, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = "rgba(246,247,235,0.12)";
+  ctx.beginPath();
+  ctx.arc(-radius * 0.34, -radius * 0.34, radius * 0.32, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawPowerupIcon(type, radius) {
+  if (type === "heal") drawMedkitIcon(radius);
+  if (type === "shield") drawShieldIcon(radius);
+  if (type === "magnet") drawMagnetIcon(radius);
+  if (type === "slow") drawClockIcon(radius);
+}
+
+function drawAttackPowerupIcon(type, radius) {
+  if (type === "bolt") drawBatteryBoltIcon(radius);
+  if (type === "blade") drawEnergyBladeIcon(radius);
+  if (type === "bomb") drawBombIcon(radius);
+}
+
+function drawMedkitIcon(radius) {
+  ctx.fillStyle = "#f6f7eb";
+  roundedRect(-radius * 0.58, -radius * 0.34, radius * 1.16, radius * 0.88, 5);
+  ctx.fill();
+  ctx.strokeStyle = "#071013";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = "#ff4f6d";
+  roundedRect(-radius * 0.18, -radius * 0.18, radius * 0.36, radius * 0.52, 3);
+  ctx.fill();
+  roundedRect(-radius * 0.34, -radius * 0.02, radius * 0.68, radius * 0.2, 3);
+  ctx.fill();
+
+  ctx.strokeStyle = "#f6f7eb";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-radius * 0.26, -radius * 0.36);
+  ctx.lineTo(-radius * 0.18, -radius * 0.62);
+  ctx.lineTo(radius * 0.18, -radius * 0.62);
+  ctx.lineTo(radius * 0.26, -radius * 0.36);
+  ctx.stroke();
+}
+
+function drawShieldIcon(radius) {
+  ctx.fillStyle = "#2fffc8";
+  ctx.beginPath();
+  ctx.moveTo(0, -radius * 0.72);
+  ctx.lineTo(radius * 0.62, -radius * 0.42);
+  ctx.lineTo(radius * 0.5, radius * 0.28);
+  ctx.lineTo(0, radius * 0.72);
+  ctx.lineTo(-radius * 0.5, radius * 0.28);
+  ctx.lineTo(-radius * 0.62, -radius * 0.42);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#f6f7eb";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = "rgba(7,16,19,0.32)";
+  ctx.beginPath();
+  ctx.moveTo(0, -radius * 0.52);
+  ctx.lineTo(radius * 0.34, -radius * 0.34);
+  ctx.lineTo(radius * 0.24, radius * 0.16);
+  ctx.lineTo(0, radius * 0.43);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawMagnetIcon(radius) {
+  ctx.strokeStyle = "#ffbf3f";
+  ctx.lineWidth = 8;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.arc(0, -radius * 0.08, radius * 0.48, Math.PI * 0.08, Math.PI * 0.92, true);
+  ctx.stroke();
+
+  ctx.fillStyle = "#f6f7eb";
+  roundedRect(-radius * 0.58, -radius * 0.12, radius * 0.24, radius * 0.34, 3);
+  ctx.fill();
+  roundedRect(radius * 0.34, -radius * 0.12, radius * 0.24, radius * 0.34, 3);
+  ctx.fill();
+
+  ctx.strokeStyle = "rgba(255,191,63,0.62)";
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 3; i += 1) {
+    const y = radius * (0.28 + i * 0.18);
+    ctx.beginPath();
+    ctx.moveTo(-radius * 0.54, y);
+    ctx.lineTo(radius * 0.54, y);
+    ctx.stroke();
+  }
+}
+
+function drawClockIcon(radius) {
+  ctx.fillStyle = "#f6f7eb";
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.62, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#4cc9f0";
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  ctx.strokeStyle = "#071013";
+  ctx.lineWidth = 3;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, -radius * 0.36);
+  ctx.moveTo(0, 0);
+  ctx.lineTo(radius * 0.3, radius * 0.14);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#4cc9f0";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.86, Math.PI * 1.18, Math.PI * 1.84);
+  ctx.stroke();
+}
+
+function drawBatteryBoltIcon(radius) {
+  ctx.fillStyle = "#f6f7eb";
+  roundedRect(-radius * 0.58, -radius * 0.4, radius * 1.02, radius * 0.78, 5);
+  ctx.fill();
+  roundedRect(radius * 0.42, -radius * 0.16, radius * 0.18, radius * 0.3, 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#ffbf3f";
+  drawTinyBolt(-2, -13, radius / 30);
+  ctx.fill();
+}
+
+function drawEnergyBladeIcon(radius) {
+  ctx.fillStyle = "#2fffc8";
+  ctx.beginPath();
+  ctx.moveTo(-radius * 0.62, radius * 0.42);
+  ctx.lineTo(radius * 0.58, -radius * 0.58);
+  ctx.lineTo(radius * 0.76, -radius * 0.36);
+  ctx.lineTo(-radius * 0.38, radius * 0.6);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#f6f7eb";
+  roundedRect(-radius * 0.72, radius * 0.32, radius * 0.36, radius * 0.16, 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(246,247,235,0.72)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-radius * 0.12, radius * 0.18);
+  ctx.lineTo(radius * 0.48, -radius * 0.34);
+  ctx.stroke();
+}
+
+function drawBombIcon(radius) {
+  ctx.fillStyle = "#071013";
+  ctx.beginPath();
+  ctx.arc(-radius * 0.05, radius * 0.1, radius * 0.55, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#ffbf3f";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.strokeStyle = "#f6f7eb";
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(radius * 0.24, -radius * 0.32);
+  ctx.quadraticCurveTo(radius * 0.52, -radius * 0.68, radius * 0.74, -radius * 0.44);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#ff4f6d";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(radius * 0.68, -radius * 0.62);
+  ctx.lineTo(radius * 0.82, -radius * 0.82);
+  ctx.moveTo(radius * 0.78, -radius * 0.48);
+  ctx.lineTo(radius * 1.02, -radius * 0.52);
+  ctx.stroke();
+
+  ctx.fillStyle = "rgba(246,247,235,0.3)";
+  ctx.beginPath();
+  ctx.arc(-radius * 0.24, -radius * 0.08, radius * 0.16, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function powerColor(type) {
@@ -1154,24 +1966,11 @@ function powerColor(type) {
   return "#4cc9f0";
 }
 
-function powerLabel(type) {
-  if (type === "heal") return "+";
-  if (type === "shield") return "S";
-  if (type === "magnet") return "M";
-  return "T";
-}
-
 function attackPowerColor(type) {
   if (type === "gun") return "#f6f7eb";
   if (type === "bolt") return "#f6f7eb";
   if (type === "blade") return "#2fffc8";
   return "#ffbf3f";
-}
-
-function attackPowerLabel(type) {
-  if (type === "bolt") return "L";
-  if (type === "blade") return "X";
-  return "B";
 }
 
 function drawParticles() {
